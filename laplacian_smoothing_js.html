@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Closed Polyline Laplacian Smoothing - JavaScript Port</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #c6c6c6; }
+  .app { max-width: 1100px; margin: 0 auto; padding: 12px; }
+  .title, .label { background: #505050; color: #f0f0f0; text-align: center; padding: 4px 8px; font-weight: 700; }
+  .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  canvas { width: 100%; height: 520px; background: #f0fff0; display: block; border: 1px solid #888; cursor: crosshair; }
+  .controls { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .box { background: #ddd; border: 1px solid #aaa; padding: 8px; min-height: 130px; }
+  .box h3 { margin: -8px -8px 8px -8px; font-size: 14px; }
+  label { display: block; margin: 6px 0; }
+  input[type="number"] { width: 90px; }
+  button { margin: 4px 4px 4px 0; padding: 5px 12px; }
+  .hint { font-size: 13px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="title">FILTER EVALUATOR - JavaScript / Canvas port</div>
+
+  <div class="panels">
+    <div>
+      <div class="label">INPUT</div>
+      <canvas id="inputCanvas" width="520" height="520"></canvas>
+    </div>
+    <div>
+      <div class="label">OUTPUT</div>
+      <canvas id="outputCanvas" width="520" height="520"></canvas>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="box">
+      <h3 class="label">FILTER RESPONSE</h3>
+      <div class="hint">This panel is a placeholder from the original applet layout.</div>
+    </div>
+
+    <div class="box">
+      <h3 class="label">METHOD</h3>
+      <label><input type="radio" name="method" value="laplacian" checked> Laplacian</label>
+      <label><input type="radio" name="method" value="taubin" disabled> Taubin</label>
+      <button id="applyBtn">APPLY</button>
+      <button id="undoBtn">UNDO</button>
+      <button id="resetBtn">RESET</button>
+    </div>
+
+    <div class="box">
+      <h3 class="label">PARAMETERS</h3>
+      <label>ITERATION <input id="iteration" type="number" value="5" min="1" max="500"></label>
+      <label>STEP SIZE <input id="stepSize" type="number" value="0.6307" step="0.0001"></label>
+      <label><input id="showVectors" type="checkbox"> Show update vectors</label>
+    </div>
+
+    <div class="box">
+      <h3 class="label">WEIGHT</h3>
+      <label><input type="radio" name="weight" checked> None</label>
+      <label><input type="radio" name="weight" disabled> Equal</label>
+      <label><input type="radio" name="weight" disabled> Fujiwara</label>
+      <label><input type="radio" name="weight" disabled> Desbrun</label>
+    </div>
+  </div>
+
+  <p class="hint">INPUT canvasをクリックして頂点を追加します。2点以上で閉曲線として描画します。APPLYでOUTPUT側にLaplacian smoothingを適用します。</p>
+</div>
+
+<script>
+class Vertex {
+  constructor(x = 0, y = 0) {
+    this.x = x;
+    this.y = y;
+    this.nx = 0;
+    this.ny = 0;
+    this.K = 0;
+  }
+  clone() { return new Vertex(this.x, this.y); }
+}
+
+class Polyline {
+  constructor() {
+    this.vertices = [];
+    this.dense = false;
+  }
+  get vertex_N() { return this.vertices.length; }
+  init() {
+    this.vertices = [];
+    this.dense = false;
+  }
+  appendVertex(x, y) {
+    this.vertices.push(new Vertex(x, y));
+  }
+  clone() {
+    const p = new Polyline();
+    p.vertices = this.vertices.map(v => v.clone());
+    p.dense = this.dense;
+    return p;
+  }
+}
+
+function norm(x, y) {
+  return Math.sqrt(x * x + y * y);
+}
+
+function drawPolyline(ctx, polyline, options = {}) {
+  const { showVectors = false } = options;
+  const pts = polyline.vertices;
+
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.fillStyle = 'rgb(240,255,240)';
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+
+  if (pts.length === 0) return;
+
+  ctx.strokeStyle = 'black';
+  ctx.fillStyle = 'black';
+  ctx.lineWidth = 1;
+
+  if (pts.length >= 2) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  for (const v of pts) {
+    ctx.beginPath();
+    ctx.arc(v.x, v.y, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (showVectors && pts.length >= 3) {
+    drawUpdateVectors(ctx, pts);
+  }
+}
+
+function drawUpdateVectors(ctx, pts) {
+  ctx.strokeStyle = 'magenta';
+  ctx.fillStyle = 'magenta';
+  for (let i = 0; i < pts.length; i++) {
+    const v = pts[i];
+    const next = pts[(i + 1) % pts.length];
+    const dx = next.x - v.x;
+    const dy = next.y - v.y;
+    const d = norm(dx, dy);
+    if (d <= 1e-9) continue;
+    const x1 = v.x + dx / 2;
+    const y1 = v.y + dy / 2;
+    const x2 = x1 + (dy / d) * 50;
+    const y2 = y1 - (dx / d) * 50;
+    drawArrow(ctx, x1, y1, x2, y2, 5);
+  }
+}
+
+function drawArrow(ctx, x1, y1, x2, y2, headSize) {
+  const angle = Math.atan2(y2 - y1, x2 - x1);
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - headSize * Math.cos(angle - Math.PI / 6), y2 - headSize * Math.sin(angle - Math.PI / 6));
+  ctx.lineTo(x2 - headSize * Math.cos(angle + Math.PI / 6), y2 - headSize * Math.sin(angle + Math.PI / 6));
+  ctx.closePath();
+  ctx.fill();
+}
+
+function resampleClosedPolyline(vertices, lo = 15, hi = 50) {
+  if (vertices.length < 3) return vertices.map(v => v.clone());
+
+  const next = [];
+  const n = vertices.length;
+
+  for (let i = 0; i < n; i++) {
+    const a = vertices[i];
+    const b = vertices[(i + 1) % n];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const d = norm(dx, dy);
+
+    if (d >= lo || next.length < 3) {
+      next.push(a.clone());
+    }
+
+    const samples = Math.ceil(d / hi);
+    for (let j = 1; j < samples; j++) {
+      next.push(new Vertex(a.x + dx * j / samples, a.y + dy * j / samples));
+    }
+  }
+
+  return next.slice(0, 1000);
+}
+
+function laplacianStep(vertices, stepSize) {
+  const n = vertices.length;
+  if (n < 3) return vertices.map(v => v.clone());
+
+  const xNew = new Array(n);
+  const yNew = new Array(n);
+
+  for (let i = 0; i < n; i++) {
+    const v = vertices[i];
+    const prev = vertices[(i - 1 + n) % n];
+    const next = vertices[(i + 1) % n];
+
+    const vxPrev = prev.x - v.x;
+    const vyPrev = prev.y - v.y;
+    const vxNext = next.x - v.x;
+    const vyNext = next.y - v.y;
+
+    xNew[i] = v.x + stepSize * (0.5 * vxPrev + 0.5 * vxNext);
+    yNew[i] = v.y + stepSize * (0.5 * vyPrev + 0.5 * vyNext);
+  }
+
+  return vertices.map((_, i) => new Vertex(xNew[i], yNew[i]));
+}
+
+class App {
+  constructor() {
+    this.inputCanvas = document.getElementById('inputCanvas');
+    this.outputCanvas = document.getElementById('outputCanvas');
+    this.inputCtx = this.inputCanvas.getContext('2d');
+    this.outputCtx = this.outputCanvas.getContext('2d');
+
+    this.inputPolyline = new Polyline();
+    this.outputPolyline = new Polyline();
+    this.originalOutput = new Polyline();
+    this.timer = null;
+
+    this.inputCanvas.addEventListener('click', e => this.addInputVertex(e));
+    document.getElementById('applyBtn').addEventListener('click', () => this.apply());
+    document.getElementById('undoBtn').addEventListener('click', () => this.undo());
+    document.getElementById('resetBtn').addEventListener('click', () => this.reset());
+    document.getElementById('showVectors').addEventListener('change', () => this.repaint());
+
+    this.repaint();
+  }
+
+  canvasPoint(canvas, event) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left) * canvas.width / rect.width,
+      y: (event.clientY - rect.top) * canvas.height / rect.height,
+    };
+  }
+
+  addInputVertex(event) {
+    const p = this.canvasPoint(this.inputCanvas, event);
+    this.inputPolyline.appendVertex(p.x, p.y);
+    this.outputPolyline = this.inputPolyline.clone();
+    this.originalOutput = this.inputPolyline.clone();
+    this.repaint();
+  }
+
+  apply() {
+    if (this.inputPolyline.vertex_N < 3) return;
+    clearInterval(this.timer);
+
+    const iter = Math.max(1, parseInt(document.getElementById('iteration').value, 10) || 1);
+    const stepSize = parseFloat(document.getElementById('stepSize').value) || 0.0;
+
+    this.outputPolyline = this.inputPolyline.clone();
+    this.originalOutput = this.outputPolyline.clone();
+
+    let i = 0;
+    this.timer = setInterval(() => {
+      if (i >= iter) {
+        clearInterval(this.timer);
+        this.timer = null;
+        return;
+      }
+
+      if (!this.outputPolyline.dense) this.outputPolyline.dense = true;
+      this.outputPolyline.vertices = resampleClosedPolyline(this.outputPolyline.vertices, 15, 50);
+      this.outputPolyline.vertices = laplacianStep(this.outputPolyline.vertices, stepSize);
+      i++;
+      this.repaint();
+    }, 50);
+  }
+
+  undo() {
+    clearInterval(this.timer);
+    this.timer = null;
+    this.outputPolyline = this.originalOutput.clone();
+    this.repaint();
+  }
+
+  reset() {
+    clearInterval(this.timer);
+    this.timer = null;
+    this.inputPolyline.init();
+    this.outputPolyline.init();
+    this.originalOutput.init();
+    this.repaint();
+  }
+
+  repaint() {
+    const showVectors = document.getElementById('showVectors').checked;
+    drawPolyline(this.inputCtx, this.inputPolyline, { showVectors: false });
+    drawPolyline(this.outputCtx, this.outputPolyline, { showVectors });
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => new App());
+</script>
+</body>
+</html>
