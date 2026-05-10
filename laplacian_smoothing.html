@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Closed Polyline Laplacian Smoothing</title>
+<style>
+  @import url(style.css);
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="title">2D Laplacian smoothign</div>
+
+  <div class="panels">
+    <div>
+      <div class="label">INPUT</div>
+      <canvas id="inputCanvas" width="520" height="520"></canvas>
+    </div>
+    <div>
+      <div class="label">OUTPUT</div>
+      <canvas id="outputCanvas" width="520" height="520"></canvas>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="box">
+      <h3 class="label">FILTER RESPONSE</h3>
+      <div class="hint">TBD</div>
+    </div>
+
+    <div class="box">
+      <h3 class="label">METHOD</h3>
+      <label><input type="radio" name="method" value="laplacian" checked> Laplacian</label>
+      <label><input type="radio" name="method" value="taubin" disabled> Taubin</label>
+      <button id="applyBtn">APPLY</button>
+      <button id="undoBtn">UNDO</button>
+      <button id="resetBtn">RESET</button>
+    </div>
+
+    <div class="box">
+      <h3 class="label">PARAMETERS</h3>
+      <label>ITERATION <input id="iteration" type="number" value="50" min="1" max="500"></label>
+      <label>STEP SIZE <input id="stepSize" type="number" value="0.6307" step="0.0001"></label>
+      <label><input id="showVectors" type="checkbox"> Show update vectors</label>
+    </div>
+
+    <div class="box">
+      <h3 class="label">WEIGHT</h3>
+      <label><input type="radio" name="weight" checked> None</label>
+      <label><input type="radio" name="weight" disabled> Equal</label>
+      <label><input type="radio" name="weight" disabled> Desbrun</label>
+    </div>
+  </div>
+
+  <p class="hint">INPUT canvasをクリックして頂点を追加します。2点以上で閉曲線として描画します。APPLYでOUTPUT側にLaplacian smoothingを適用します。</p>
+</div>
+
+<script src=".\script.js">
+</script>
+</body>
+</html>
